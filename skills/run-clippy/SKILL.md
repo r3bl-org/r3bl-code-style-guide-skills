@@ -192,9 +192,15 @@ mathematically never fail:
 
 - **Avoid `.expect("...")`**. While `.expect()` provides a panic message at runtime, we
   prefer to keep string literals out of the logic flow for a cleaner aesthetic.
-- **Use `#[allow(clippy::unwrap_used, reason = "...")]`** instead of `.expect()`. The
-  reason should explicitly state the mathematical or logical proof for why the `unwrap()`
-  is safe.
+- **Production (`not(test)`) code only — use `#[allow(clippy::unwrap_used, reason = "...")]`**:
+  Because crates deny `clippy::unwrap_used` via `#![cfg_attr(not(test), deny(clippy::unwrap_used))]`
+  while allowing it in tests (`unwrap_used = "allow"` at workspace level), add
+  `#[allow(clippy::unwrap_used, reason = "...")]` **only** in `not(test)` code (including
+  unconditionally compiled `test_fixtures/` helpers). The reason should explicitly state
+  the mathematical or logical proof for why the `unwrap()` is safe.
+- **Test and benchmark (`#[cfg(test)]` / `#[cfg(any(test, doc))]`) code — use bare `.unwrap()`**:
+  Do **not** clutter test or benchmark code with `#[allow(clippy::unwrap_used, reason = "...")]`
+  attributes; Clippy already permits bare `.unwrap()` under `cfg(test)`.
 - **Fallbacks**: If the `unwrap()` is not mathematically proven safe and is truly fallible
   (e.g., file I/O), rewrite it using `if let Ok()` or propagate the error instead of
   panicking.
