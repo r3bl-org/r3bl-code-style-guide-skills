@@ -17,7 +17,7 @@ natural language triggers:
 ## Purpose
 
 Provides a structured, low-cognitive-load, interactive code review experience in chat,
-paired with opening each file in `antigravity-ide`. Instead of dumping multi-page diffs,
+paired with opening each file in `code`. Instead of dumping multi-page diffs,
 changes are broken into small, single-screen, item-level **chunk-lets** presented one turn
 at a time.
 
@@ -60,17 +60,17 @@ For each file `F` of `M` (and part `c` of `k` when split):
    and formatter from `AGENTS.md` (e.g., `./check.fish --quick` and `cargo fmt --all`)
    after reordering before presenting Part 1 of that file.
 2. **Open File in IDE (Once When Entering File `F`)**: Before presenting Part 1 of a file,
-   open it in `antigravity-ide` so the user can view surrounding context alongside each
+   open it in `code` so the user can view surrounding context alongside each
    chunk-let:
 
     ```bash
-    antigravity-ide <file_path>
+    code <file_path>
     ```
 
-    - Invoke `antigravity-ide` directly as a standalone command with a literal path so
+    - Invoke `code` directly as a standalone command with a literal path so
       prefix-based auto-approval works (use `BypassSandbox: true` if host PATH / desktop
       IPC is blocked by the sandbox).
-    - Do **not** re-run `antigravity-ide` on Parts `2..k` of the same file unless the file
+    - Do **not** re-run `code` on Parts `2..k` of the same file unless the file
       changed externally or the user asks.
     - Skip opening if the file was deleted.
 
