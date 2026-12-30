@@ -25,19 +25,34 @@ Read the full documentation at
 `mod@crate::core::common::fast_strings#string-allocation-performance-strategy` for
 detailed architectural constraints.
 
+Choosing the right tool starts with **two distinct paths**:
+
+- **Path A — Bypass `Formatter` completely** (hot loops where you own a reusable
+  `&mut String` or `&mut Vec<u8>` buffer): direct `push_str()`,
+  `FastStringify::write_to_buf()`, `Utf8ByteBufExt::push_char_utf8()`, `format_no_alloc!`.
+  The `Formatter` state machine never runs.
+- **Path B — Optimize out intermediate `String` allocations when `Formatter` is
+  unavoidable** (call sites already inside `Display`, `println!`, `writeln!`,
+  `tracing::*!`, or `format!`): return a lazy `Display` formatter adapter
+  (`fmt_*() -> *Formatter<'_>`) that streams directly into `Formatter::write_str()` with
+  zero throwaway `String` allocations.
+
 ### Performance Hierarchy (Fastest to Slowest)
 
-1. **Direct `push_str()`** - Zero overhead, direct memory copy.
-2. **Lazy `Display` Formatter Adapter (`fmt_*() -> *Formatter<'_>`)** - Zero intermediate
-   heap allocations; borrows inputs + context and streams directly into `Formatter` on
-   demand (and gives `.to_string()` for free via `Display`).
-3. **`format_no_alloc!`** - Zero heap allocations, reuses existing heap.
-4. **`FastStringify`** - Temporary heap allocation, completely bypasses `Formatter` state
-   machine.
+1. **Path A — Direct `push_str()` / `Utf8ByteBufExt`** - Zero overhead, direct memory
+   copy into a caller-owned buffer.
+2. **Path B — Lazy `Display` Formatter Adapter (`fmt_*() -> *Formatter<'_>`)** - Zero
+   intermediate heap allocations when `Formatter` is unavoidable; borrows inputs + context
+   and streams directly into `Formatter` on demand (and gives `.to_string()` for free via
+   `Display`).
+3. **Path A — `format_no_alloc!`** - Zero heap allocations, reuses existing heap.
+4. **Path A/B — `FastStringify`** - Direct `write_to_buf()` in hot loops (Path A);
+   optional `generate_impl_display_for_fast_stringify!` uses one temporary heap buffer to
+   batch *many* small writes into a single `f.write_str()` call.
 5. **`inline_string!`** - Stack allocated (16 bytes), but dynamically spills to the heap
    if exceeded.
-6. **`format!` / `write!`** - Always heap allocates (`format!`) OR uses heavy formatter
-   overhead (`write!`). Avoid in hot paths.
+6. **Eager `format!` / repeated `write!`** - Always heap allocates (`format!`) OR uses
+   heavy formatter overhead (`write!`). Avoid in hot paths.
 
 ## Implementation Guidelines
 
@@ -101,13 +116,19 @@ impl Display for CliTextInlineFormatter<'_> {
 }
 ```
 
-### 2. The `FastStringify` Trait
+### 2. The `FastStringify` Trait (Path A Hot Loops & Multi-Piece Batching)
 
 Use for custom types (like `ANSI` codes) that are serialized millions of times.
 
-- Bypasses the expensive `Formatter` state machine by pushing everything into a temporary
-  heap `String` and making ONE `f.write_str()` call.
-- Use `generate_impl_display_for_fast_stringify!` to auto-generate the `Display` block.
+- In hot loops where you own the buffer, call `write_to_buf(&mut buf)` directly to bypass
+  the `Formatter` state machine completely (Path A).
+- Use `generate_impl_display_for_fast_stringify!` to auto-generate `Display` ONLY when
+  `write_to_buf` batches *many* small writes into one `f.write_str()` call.
+- **When to skip `generate_impl_display_for_fast_stringify!`:** The macro allocates a
+  temporary `BufTextStorage` `String` on every `Display::fmt()` call. If your type already
+  produces a single contiguous slice (like `CliTextInline` via `PixelCharRenderer`) or can
+  stream directly to `Formatter`, implement `Display` directly instead to avoid that
+  throwaway `String`.
 
 ### 3. The `inline_string!` Macro
 
