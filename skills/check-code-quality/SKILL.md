@@ -313,7 +313,7 @@ the user. This is the final verification before marking a task as done.
   sub-phase you create or update.
 - **Review Workflow:** When the user prompts for a manual review at the end of a
   task/phase/sub-phase:
-    1. Use `run_shell_command("codium-insider <file_path>")` to open the first file with a
+    1. Use `run_shell_command("codium <file_path>")` to open the first file with a
        checkbox.
     2. Ask the user to manually review it.
     3. Once the user confirms ("good" or similar), check the box in the task file using
@@ -366,7 +366,7 @@ When performing quality checks or complex refactorings:
    `./check.fish --quick` or `cargo check` before asking for a review.
 4. **Strict Documentation Preservation:** Maintain absolute byte-perfect integrity of
    surrounding documentation when performing surgical edits.
-5. **Mandatory Manual Review:** Follow the file-by-file `codium-insider` review workflow
+5. **Mandatory Manual Review:** Follow the file-by-file `codium` review workflow
    described in the "Final Step" section above for all modified files.
 6. **Desktop Notification on Completion:** When a full quality audit or multi-step check
    workflow finishes (skip for standalone `./check.fish` runs that already notify), send a
