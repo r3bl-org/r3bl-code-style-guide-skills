@@ -92,9 +92,11 @@ pub struct CliTextInlineFormatter<'a> {
 
 impl Display for CliTextInlineFormatter<'_> {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-        helpers::with_rendered_bytes(self.cli_text, self.color_support, |ansi_output| {
-            f.write_str(String::from_utf8_lossy(ansi_output).as_ref())
-        })
+        helpers::render_to_bytes_then_apply(
+            self.cli_text,
+            self.color_support,
+            |bytes| f.write_str(String::from_utf8_lossy(bytes).as_ref()),
+        )
     }
 }
 ```
