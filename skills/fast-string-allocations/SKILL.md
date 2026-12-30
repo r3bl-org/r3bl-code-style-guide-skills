@@ -28,17 +28,78 @@ detailed architectural constraints.
 ### Performance Hierarchy (Fastest to Slowest)
 
 1. **Direct `push_str()`** - Zero overhead, direct memory copy.
-2. **`format_no_alloc!`** - Zero heap allocations, reuses existing heap.
-3. **`FastStringify`** - Temporary heap allocation, completely bypasses `Formatter` state
+2. **Lazy `Display` Formatter Adapter (`fmt_*() -> *Formatter<'_>`)** - Zero intermediate
+   heap allocations; borrows inputs + context and streams directly into `Formatter` on
+   demand (and gives `.to_string()` for free via `Display`).
+3. **`format_no_alloc!`** - Zero heap allocations, reuses existing heap.
+4. **`FastStringify`** - Temporary heap allocation, completely bypasses `Formatter` state
    machine.
-4. **`inline_string!`** - Stack allocated (16 bytes), but dynamically spills to the heap
+5. **`inline_string!`** - Stack allocated (16 bytes), but dynamically spills to the heap
    if exceeded.
-5. **`format!` / `write!`** - Always heap allocates (`format!`) OR uses heavy formatter
+6. **`format!` / `write!`** - Always heap allocates (`format!`) OR uses heavy formatter
    overhead (`write!`). Avoid in hot paths.
 
 ## Implementation Guidelines
 
-### 1. The `FastStringify` Trait
+### 1. Lazy `Display` Formatter Adapters (`fmt_*() -> *Formatter<'_>`)
+
+Prefer returning a tiny, concrete, `Copy` borrow wrapper implementing `std::fmt::Display`
+(just like `std::path::Path::display()`) instead of eagerly allocating a `String` or
+`InlineString` when **all three conditions hold**:
+
+1. **Context-parameterized or alternate formatting**: Default `Display` cannot express
+   extra runtime context or encoding (e.g., `ColorSupport`, a line separator `&str`,
+   comma-grouped digits, lowercase hex, or `OSC 8` URI wrapping).
+2. **Formatting-sink callers**: Callers primarily pass the value to `write!`, `println!`,
+   `eprintln!`, `tracing::*!(x = %...)`, or `format!`. Callers needing an owned `String`
+   still get `.to_string()` for free via `std`'s blanket `ToString` impl.
+3. **Direct streaming or stack-buffer encoding**: `Display::fmt()` can stream slices
+   straight into `f: &mut Formatter<'_>` or encode into a small fixed stack buffer
+   (`[u8; N]`) with zero intermediate `String` allocations.
+
+**Conventions:**
+- Name the factory `fmt_*` (not `format_*`, which implies eager `String` allocation) and
+  return a **concrete named struct** (`pub struct *Formatter<'a>` with private fields,
+  `#[derive(Debug, Clone, Copy)]`) rather than opaque `impl Display + '_`, so callers can
+  name the type and derive `Debug`/`Copy`.
+- Defer all rendering work until `Display::fmt(&self, f: &mut Formatter<'_>)`.
+
+**When NOT to use:**
+- **Cold-path UI/error message builders** whose callers store or return owned `String`s —
+  an adapter struct adds ceremony for zero payoff (*Abstractions Must Earn Their Keep*).
+- **Types with a single canonical representation** — implement `Display` (or
+  `FastStringify`) directly on the type itself.
+
+**Codebase exemplars:**
+- **Context-bound rendering**: `CliTextInline::fmt_with_color_support(&self, ColorSupport) -> CliTextInlineFormatter<'_>`
+  (`tui/src/core/ansi/generator/cli_text.rs`)
+- **Stack-buffer numeric/byte encoding (0 heap allocs)**: `HexSlice<'a>`
+  (`tui/src/core/common/fast_strings/hex_slice.rs`) and `fmt_with_commas(usize) -> NumberWithCommasFormatter` /
+  `fmt_as_kibibytes_with_commas(usize) -> KibibytesWithCommasFormatter`
+  (`tui/src/core/common/common_math.rs`)
+- **Delimited streaming (0 heap allocs)**: `EditorBuffer::fmt_with_separator(&self, &str) -> EditorBufferFormatter<'_>`
+  (`tui/src/tui/editor/editor_buffer/buffer_struct.rs`)
+- **Protocol framing & on-the-fly escaping**: `fmt_hyperlink(&str, &str) -> OscHyperlinkFormatter<'_>` and
+  `fmt_file_hyperlink(&Path) -> OscFileHyperlinkFormatter<'_>`
+  (`tui/src/core/ansi/osc/osc_hyperlink.rs`)
+
+```rust
+#[derive(Debug, Clone, Copy)]
+pub struct CliTextInlineFormatter<'a> {
+    cli_text: &'a CliTextInline,
+    color_support: ColorSupport,
+}
+
+impl Display for CliTextInlineFormatter<'_> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        helpers::with_rendered_bytes(self.cli_text, self.color_support, |ansi_output| {
+            f.write_str(String::from_utf8_lossy(ansi_output).as_ref())
+        })
+    }
+}
+```
+
+### 2. The `FastStringify` Trait
 
 Use for custom types (like `ANSI` codes) that are serialized millions of times.
 
@@ -46,7 +107,7 @@ Use for custom types (like `ANSI` codes) that are serialized millions of times.
   heap `String` and making ONE `f.write_str()` call.
 - Use `generate_impl_display_for_fast_stringify!` to auto-generate the `Display` block.
 
-### 2. The `inline_string!` Macro
+### 3. The `inline_string!` Macro
 
 Use for stack-allocated strings (16 bytes).
 
@@ -55,7 +116,7 @@ Use for stack-allocated strings (16 bytes).
 - **Warning:** If text exceeds 16 bytes, it spills to the heap and incurs the cost of
   `format!`.
 
-### 3. The `format_no_alloc!` Macro
+### 4. The `format_no_alloc!` Macro
 
 Use for hot loops where the string is guaranteed to exceed 16 bytes (meaning
 `inline_string!` would spill).
